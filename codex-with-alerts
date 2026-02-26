@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+"$SCRIPT_DIR/codex-approval-watcher.sh" &
+watcher_pid=$!
+
+cleanup() {
+  kill "$watcher_pid" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT INT TERM
+
+if ! command -v codex >/dev/null 2>&1; then
+  echo "Error: 'codex' not found in PATH." >&2
+  exit 127
+fi
+
+codex "$@"
