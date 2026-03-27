@@ -1,7 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+resolve_script_path() {
+  local source_path="$1"
+  while [[ -L "$source_path" ]]; do
+    local source_dir
+    source_dir="$(cd "$(dirname "$source_path")" >/dev/null 2>&1 && pwd)"
+    source_path="$(readlink "$source_path")"
+    [[ "$source_path" = /* ]] || source_path="$source_dir/$source_path"
+  done
+  (
+    cd "$(dirname "$source_path")" >/dev/null 2>&1
+    printf '%s/%s\n' "$(pwd -P)" "$(basename "$source_path")"
+  )
+}
+
+SCRIPT_PATH="$(resolve_script_path "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
+
+find_real_codex() {
+  local self_path watcher_path candidate candidate_path
+
+  if [[ -n "${CODEX_REAL_BIN:-}" ]]; then
+    printf '%s\n' "$CODEX_REAL_BIN"
+    return 0
+  fi
+
+  self_path="$SCRIPT_PATH"
+  watcher_path="$(resolve_script_path "$SCRIPT_DIR/codex-approval-watcher.sh")"
+
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    candidate_path="$(resolve_script_path "$candidate")"
+    if [[ "$candidate_path" == "$self_path" || "$candidate_path" == "$watcher_path" ]]; then
+      continue
+    fi
+    printf '%s\n' "$candidate"
+    return 0
+  done < <(which -a codex 2>/dev/null | awk '!seen[$0]++')
+
+  return 1
+}
 
 "$SCRIPT_DIR/codex-approval-watcher.sh" &
 watcher_pid=$!
@@ -11,9 +50,10 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if ! command -v codex >/dev/null 2>&1; then
-  echo "Error: 'codex' not found in PATH." >&2
+if ! real_codex_bin="$(find_real_codex)"; then
+  echo "Error: could not find the real Codex executable on PATH." >&2
+  echo "Set CODEX_REAL_BIN=/absolute/path/to/codex if the launcher is shadowing it." >&2
   exit 127
 fi
 
-codex "$@"
+"$real_codex_bin" "$@"
